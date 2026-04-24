@@ -1,0 +1,2132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>InsightChart Pro - 数据可视化分析工具</title>
+  
+  <!-- 引入 Tailwind CSS 进行样式渲染 -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- 引入 React 和 ReactDOM -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  
+  <!-- 引入 Babel 实时编译 JSX -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- 引入 ECharts 和 SheetJS(XLSX) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.4.3/echarts.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  
+  <style>
+    /* 自定义滚动条样式，保持界面美观 */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-900 font-sans antialiased overflow-hidden">
+  
+  <div id="root"></div>
+
+  <!-- React 核心逻辑 -->
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // --- 核心配置 ---
+    const CHART_TYPES = [
+      { id: 'bar', name: '柱状图' },
+      { id: 'stackedBar', name: '堆叠柱状图' },
+      { id: 'horizontalBar', name: '条形图' },
+      { id: 'percentStackedHorizontalBar', name: '百分比堆叠条形图' },
+      { id: 'line', name: '折线图' },
+      { id: 'stackedArea', name: '面积堆叠图' },
+      { id: 'percentStackedArea', name: '百分比堆叠面积图' }, 
+      { id: 'pie', name: '饼图/环形图' },
+      { id: 'scatter', name: '散点图' },
+      { id: 'radar', name: '雷达图' },
+      { id: 'funnel', name: '漏斗图' }
+    ];
+
+    const DEFAULT_STYLES = {
+      title: { text: '数据分析报告', fontSize: 20, color: '#1f2937', fontWeight: 'bold' },
+      grid: { show: true, borderColor: 'transparent', borderWidth: 0, left: '5%', right: '5%', top: '15%', bottom: '10%', containLabel: true },
+      xAxis: { show: true, name: '', fontSize: 12, color: '#6b7280', axisLineColor: '#E5E7EB', axisLineWidth: 1, splitLineShow: false, rotate: 45 },
+      yAxis: { show: true, name: '', fontSize: 12, color: '#6b7280', axisLineColor: 'transparent', axisLineWidth: 0, splitLineShow: true, format: 'value', minMode: 'smart', customMin: '' },
+      colors: ['#FF9F1C', '#00B96B', '#2E86DE', '#9B59B6', '#34495E', '#16A085', '#F1C40F', '#E74C3C'],
+      seriesColors: {}, 
+      seriesGradientEndColors: {}, 
+      seriesGradients: {}, 
+      legendAliases: {}, 
+      series: { barWidth: '40%', lineWidth: 4, symbolSize: 8, labelShow: false, borderRadius: 4, smoothLine: false },
+      legend: { show: true, position: 'top', fontSize: 12, color: '#374151' },
+      chartSize: { width: '100%', height: '500px' } 
+    };
+
+    // --- 数据编辑器组件 ---
+    const DataEditor = ({ file, onSave, onCancel }) => {
+      const [data, setData] = useState(file.data);
+      const [columns, setColumns] = useState(file.columns);
+
+      const handleCellChange = (rowIndex, col, value) => {
+        const newData = [...data];
+        newData[rowIndex] = { ...newData[rowIndex], [col]: value };
+        setData(newData);
+      };
+
+      const handleAddRow = () => {
+        const emptyRow = {};
+        columns.forEach(col => emptyRow[col] = '');
+        setData([...data, emptyRow]);
+      };
+
+      const handleDeleteRow = (index) => {
+        const newData = data.filter((_, i) => i !== index);
+        setData(newData);
+      };
+
+      const handleColumnNameChange = (oldName, newName) => {
+        if (!newName || newName === oldName) return;
+        const newCols = columns.map(c => c === oldName ? newName : c);
+        const newData = data.map(row => {
+          const newRow = { ...row };
+          newRow[newName] = newRow[oldName];
+          delete newRow[oldName];
+          return newRow;
+        });
+        setColumns(newCols);
+        setData(newData);
+      };
+
+      return (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center backdrop-blur-sm p-4">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl h-[80vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="p-4 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-blue-600 text-lg">■</span>
+                <h3 className="font-bold text-gray-800">数据编辑器 - {file.name}</h3>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={onCancel} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-200 rounded-lg">取消</button>
+                <button 
+                  onClick={() => onSave({ ...file, data, columns })}
+                  className="px-4 py-2 text-sm bg-blue-600 text-white hover:bg-blue-700 rounded-lg flex items-center gap-2 font-medium"
+                >
+                  保存修改
+                </button>
+              </div>
+            </div>
+            
+            <div className="flex-1 overflow-auto p-4">
+              <table className="w-full border-collapse text-sm">
+                <thead>
+                  <tr>
+                    <th className="w-10 p-2 bg-gray-100 border border-gray-200">#</th>
+                    {columns.map((col, idx) => (
+                      <th key={idx} className="p-0 bg-gray-50 border border-gray-200 min-w-[120px]">
+                        <input 
+                          className="w-full h-full p-2 bg-transparent font-bold text-center outline-none focus:bg-blue-50"
+                          defaultValue={col}
+                          onBlur={(e) => handleColumnNameChange(col, e.target.value)}
+                        />
+                      </th>
+                    ))}
+                    <th className="w-16 p-2 bg-gray-50 border border-gray-200 text-center">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.map((row, rIdx) => (
+                    <tr key={rIdx} className="hover:bg-gray-50 group">
+                      <td className="p-2 text-center text-gray-400 border border-gray-200 bg-gray-50">{rIdx + 1}</td>
+                      {columns.map((col, cIdx) => (
+                        <td key={cIdx} className="p-0 border border-gray-200">
+                          <input 
+                            className="w-full h-full p-2 outline-none focus:ring-2 focus:ring-blue-500 focus:z-10"
+                            value={row[col] || ''}
+                            onChange={(e) => handleCellChange(rIdx, col, e.target.value)}
+                          />
+                        </td>
+                      ))}
+                      <td className="p-1 border border-gray-200 text-center">
+                        <button onClick={() => handleDeleteRow(rIdx)} className="text-xs text-red-500 hover:underline">
+                          删除
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <button 
+                onClick={handleAddRow}
+                className="mt-4 w-full py-2 border-2 border-dashed border-gray-300 text-gray-500 rounded-lg hover:border-blue-400 hover:text-blue-600 transition-colors flex items-center justify-center gap-2"
+              >
+                + 添加一行数据
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    // --- 主应用组件 ---
+    const App = () => {
+      const [libsReady, setLibsReady] = useState(false);
+      const [files, setFiles] = useState([]);
+      
+      const [viewMode, setViewMode] = useState('single'); 
+      const [activeFileIndex, setActiveFileIndex] = useState(null);
+      const [selectedFileIds, setSelectedFileIds] = useState(new Set());
+
+      const [editingFile, setEditingFile] = useState(null);
+
+      const [selectedChartType, setSelectedChartType] = useState('line'); 
+      const [styles, setStyles] = useState(DEFAULT_STYLES);
+      const [dataMapping, setDataMapping] = useState({ xAxis: '', yAxis: [], seriesBy: '' });
+      const chartRef = useRef(null);
+      const chartContainerRef = useRef(null);
+      const chartInstance = useRef(null);
+      const [errorMsg, setErrorMsg] = useState('');
+
+      // 1. 初始化检查依赖是否加载完毕
+      useEffect(() => {
+        const checkLibs = () => {
+          // 不再检查 lucide，只检查 echarts 和 XLSX
+          if (window.echarts && window.XLSX) {
+            setLibsReady(true);
+            return true;
+          }
+          return false;
+        };
+        
+        if (!checkLibs()) {
+          const timer = setInterval(() => {
+            if (checkLibs()) clearInterval(timer);
+          }, 100);
+          return () => clearInterval(timer);
+        }
+      }, []);
+
+      // 2. 智能画布适配
+      useEffect(() => {
+        if (!chartContainerRef.current || !chartInstance.current) return;
+        let animationFrameId = null;
+        const resizeObserver = new ResizeObserver(() => {
+          if (animationFrameId) cancelAnimationFrame(animationFrameId);
+          animationFrameId = requestAnimationFrame(() => {
+            chartInstance.current.resize();
+          });
+        });
+        resizeObserver.observe(chartContainerRef.current);
+        return () => {
+          resizeObserver.disconnect();
+          if (animationFrameId) cancelAnimationFrame(animationFrameId);
+        };
+      }, [libsReady]);
+
+      // 3. 自动修正映射
+      useEffect(() => {
+        if (viewMode === 'single' && activeFileIndex !== null && files[activeFileIndex]) {
+          const currentFile = files[activeFileIndex];
+          const cols = currentFile.columns;
+          const xExists = cols.includes(dataMapping.xAxis);
+          const noYAxisSelected = dataMapping.yAxis.length === 0;
+          const yExists = noYAxisSelected || dataMapping.yAxis.every(y => cols.includes(y));
+          const seriesExists = !dataMapping.seriesBy || cols.includes(dataMapping.seriesBy);
+
+          if (!xExists || !yExists || !seriesExists) {
+            const recommended = recommendMapping(currentFile);
+            if (recommended) {
+              applyRecommendation(recommended);
+            }
+          }
+        }
+      }, [activeFileIndex, files, viewMode, dataMapping.xAxis, dataMapping.yAxis, dataMapping.seriesBy, selectedChartType]);
+
+      // --- Logic Helpers ---
+      const normalizeText = (val) => String(val ?? '').replace(/\s+/g, '').trim();
+      const stripFileExt = (name) => String(name || '').replace(/\.(xlsx|xls|csv)$/i, '');
+
+      const isBlank = (val) => val === null || val === undefined || String(val).trim() === '';
+
+      const parseNumeric = (val) => {
+        if (typeof val === 'number' && isFinite(val)) return val;
+        if (val instanceof Date) return NaN;
+        if (typeof val !== 'string') return NaN;
+        const normalized = val
+          .replace(/[,，¥￥$%\s]/g, '')
+          .replace(/[（）]/g, '')
+          .trim();
+        if (normalized === '') return NaN;
+        const num = parseFloat(normalized);
+        return isNaN(num) || !isFinite(num) ? NaN : num;
+      };
+
+      const isNumeric = (val) => !isNaN(parseNumeric(val));
+
+      const looksLikeDateValue = (val) => {
+        if (val instanceof Date) return true;
+        if (typeof val === 'number') return false;
+        const text = String(val ?? '').trim();
+        if (!text) return false;
+        return /^(\d{4}[-/.年]\d{1,2}([-/.\u6708]\d{1,2}\u65e5?)?|\d{1,2}\u6708|\d{4}Q[1-4]|Q[1-4])$/i.test(text);
+      };
+
+      const detectSemanticType = (colName, values = []) => {
+        const name = normalizeText(colName).toLowerCase();
+        const samples = values.map(v => String(v ?? '')).filter(Boolean).slice(0, 20).join('|');
+
+        if (/(日期|时间|月份|月度|年份|年度|季度|周|date|time|month|year|quarter|week)/i.test(name)) return 'date';
+        if (/(省|省份|城市|地区|区域|大区|门店|店铺|商圈|地址|city|province|region|store)/i.test(name)) return 'geo';
+        if (/(岗位|职位|工种|品类|类型|类别|分类|渠道|来源|品牌|行业|性别|年龄|学历|身份|用户|客户|商家|job|type|category|channel|source|brand|gender|age)/i.test(name)) return 'category';
+        if (/(率|占比|比例|转化率|完成率|到岗率|完工率|percent|ratio|rate)/i.test(name)) return 'rate';
+        if (/(金额|收入|gmv|费用|成本|利润|薪资|工资|客单价|单价|price|amount|revenue|cost|profit|salary)/i.test(name)) return 'amount';
+        if (/(人数|数量|次数|单量|订单|报名|到岗|完工|核销|浏览|点击|uv|pv|count|num|number|orders?)/i.test(name)) return 'count';
+        if (values.some(looksLikeDateValue)) return 'date';
+        if (/(省|市|区|县|门店|店|岗位|渠道|男|女)/.test(samples)) return 'category';
+        return 'unknown';
+      };
+
+      const profileDataset = (data, columns) => {
+        const safeData = Array.isArray(data) ? data : [];
+        const rowCount = safeData.length;
+
+        const columnProfiles = columns.map(col => {
+          const values = safeData.map(row => row[col]);
+          const nonBlankValues = values.filter(v => !isBlank(v));
+          const uniqueValues = Array.from(new Set(nonBlankValues.map(v => formatDate(v))));
+          const numericValues = nonBlankValues.map(parseNumeric).filter(v => !isNaN(v));
+          const dateValues = nonBlankValues.filter(looksLikeDateValue);
+          const numericRatio = nonBlankValues.length ? numericValues.length / nonBlankValues.length : 0;
+          const dateRatio = nonBlankValues.length ? dateValues.length / nonBlankValues.length : 0;
+          const semanticType = detectSemanticType(col, nonBlankValues);
+          const name = normalizeText(col).toLowerCase();
+
+          let role = 'unknown';
+          if (semanticType === 'date' || dateRatio >= 0.7) {
+            role = 'date';
+          } else if (/(编号|id|手机|电话|user|用户id|订单号|编码|code)/i.test(name)) {
+            role = 'dimension';
+          } else if (['count', 'amount', 'rate'].includes(semanticType) || numericRatio >= 0.75) {
+            role = 'measure';
+          } else if (uniqueValues.length <= Math.max(30, rowCount * 0.7)) {
+            role = 'dimension';
+          } else {
+            role = 'dimension';
+          }
+
+          return {
+            name: col,
+            role,
+            semanticType,
+            uniqueCount: uniqueValues.length,
+            nullRate: rowCount ? 1 - nonBlankValues.length / rowCount : 0,
+            numericRatio,
+            dateRatio,
+            sampleValues: uniqueValues.slice(0, 8),
+            numericStats: numericValues.length ? {
+              min: Math.min(...numericValues),
+              max: Math.max(...numericValues),
+              avg: numericValues.reduce((sum, n) => sum + n, 0) / numericValues.length
+            } : null
+          };
+        });
+
+        const dateFields = columnProfiles.filter(c => c.role === 'date').map(c => c.name);
+        const measures = columnProfiles.filter(c => c.role === 'measure').map(c => c.name);
+        const dimensions = columnProfiles.filter(c => c.role === 'dimension').map(c => c.name);
+
+        return {
+          rowCount,
+          columnCount: columns.length,
+          columns: columnProfiles,
+          dateFields,
+          measures,
+          dimensions,
+          tableShape: 'standard_long'
+        };
+      };
+
+      const parseWideColumn = (colName) => {
+        const raw = String(colName ?? '').trim();
+        const compact = normalizeText(raw);
+        if (!compact) return null;
+
+        const patterns = [
+          /^((?:20)?\d{2}[-/年]?\d{1,2}月?)[-_—:：]?(.*)$/,
+          /^(\d{1,2}月)[-_—:：]?(.*)$/,
+          /^(\d{4}Q[1-4]|Q[1-4])[-_—:：]?(.*)$/i,
+          /^(\d{4}年?)[-_—:：]?(.*)$/,
+          /^(.+?)[-_—:：]?(\d{1,2}月)$/,
+          /^(.+?)[-_—:：]?(\d{4}Q[1-4]|Q[1-4])$/i
+        ];
+
+        for (const pattern of patterns) {
+          const match = compact.match(pattern);
+          if (!match) continue;
+
+          let period = match[1];
+          let metric = match[2] || '';
+
+          // 处理“报名人数1月”这类后置时间命名
+          if (/(\d{1,2}月|\d{4}Q[1-4]|Q[1-4])$/i.test(match[2] || '')) {
+            period = match[2];
+            metric = match[1] || '';
+          }
+
+          metric = metric.replace(/^[-_—:：]+|[-_—:：]+$/g, '');
+          if (!metric) metric = '数值';
+
+          if (period && /(\d{1,2}月|\d{4}Q[1-4]|Q[1-4]|\d{4}年?|\d{4}[-/年]?\d{1,2}月?)/i.test(period)) {
+            return { period, metric };
+          }
+        }
+
+        return null;
+      };
+
+      const detectWideTablePlan = (data, columns) => {
+        if (!data || data.length === 0 || columns.length < 3) return null;
+
+        const valueColumns = [];
+        const idFields = [];
+
+        columns.forEach(col => {
+          const parsed = parseWideColumn(col);
+          const sampleValues = data.slice(0, 30).map(row => row[col]).filter(v => !isBlank(v));
+          const numericRatio = sampleValues.length
+            ? sampleValues.filter(isNumeric).length / sampleValues.length
+            : 0;
+
+          if (parsed && numericRatio >= 0.5) {
+            valueColumns.push({ column: col, ...parsed });
+          } else {
+            idFields.push(col);
+          }
+        });
+
+        const periods = Array.from(new Set(valueColumns.map(c => c.period)));
+        const metrics = Array.from(new Set(valueColumns.map(c => c.metric)));
+
+        if (valueColumns.length < 2 || periods.length < 2) return null;
+        if (valueColumns.length < Math.max(2, columns.length * 0.4)) return null;
+
+        const periodField = periods.some(p => /\u6708/.test(p)) ? '月份' : periods.some(p => /Q[1-4]/i.test(p)) ? '季度' : '时间';
+        const simpleSingleMetric = metrics.length === 1 && metrics[0] === '数值';
+
+        return {
+          type: simpleSingleMetric ? 'wideToLong' : 'wideToLongByMetric',
+          idFields,
+          valueColumns,
+          periodField,
+          valueField: simpleSingleMetric ? '数值' : null,
+          metrics,
+          confidence: Math.min(0.98, 0.55 + valueColumns.length / Math.max(columns.length, 1))
+        };
+      };
+
+      const transformWideTable = (data, plan) => {
+        if (!plan) return null;
+        const resultRows = [];
+
+        if (plan.type === 'wideToLong') {
+          data.forEach(row => {
+            plan.valueColumns.forEach(vc => {
+              const value = parseNumeric(row[vc.column]);
+              if (isNaN(value)) return;
+              const next = {};
+              plan.idFields.forEach(field => next[field] = row[field]);
+              next[plan.periodField] = vc.period;
+              next[plan.valueField] = value;
+              resultRows.push(next);
+            });
+          });
+
+          return {
+            data: resultRows,
+            columns: [...plan.idFields, plan.periodField, plan.valueField],
+            transformInfo: {
+              enabled: true,
+              type: plan.type,
+              periodField: plan.periodField,
+              valueField: plan.valueField,
+              idFields: plan.idFields
+            }
+          };
+        }
+
+        data.forEach(row => {
+          const grouped = new Map();
+
+          plan.valueColumns.forEach(vc => {
+            const value = parseNumeric(row[vc.column]);
+            if (isNaN(value)) return;
+
+            const key = `${plan.idFields.map(field => row[field]).join('__')}__${vc.period}`;
+            if (!grouped.has(key)) {
+              const base = {};
+              plan.idFields.forEach(field => base[field] = row[field]);
+              base[plan.periodField] = vc.period;
+              grouped.set(key, base);
+            }
+            grouped.get(key)[vc.metric] = value;
+          });
+
+          grouped.forEach(item => resultRows.push(item));
+        });
+
+        return {
+          data: resultRows,
+          columns: [...plan.idFields, plan.periodField, ...plan.metrics],
+          transformInfo: {
+            enabled: true,
+            type: plan.type,
+            periodField: plan.periodField,
+            metrics: plan.metrics,
+            idFields: plan.idFields
+          }
+        };
+      };
+
+      const enrichFileForAnalysis = (file, allowTransform = true) => {
+        const rawColumns = file.columns || Object.keys(file.data?.[0] || {});
+        const rawData = file.data || [];
+        const originalFile = {
+          ...file,
+          rawData: file.rawData || rawData,
+          rawColumns: file.rawColumns || rawColumns
+        };
+
+        if (allowTransform) {
+          const widePlan = detectWideTablePlan(rawData, rawColumns);
+          if (widePlan && widePlan.confidence >= 0.72) {
+            const transformed = transformWideTable(rawData, widePlan);
+            if (transformed && transformed.data.length > 0) {
+              const transformedProfile = profileDataset(transformed.data, transformed.columns);
+              transformedProfile.tableShape = 'wide_table_transformed';
+              return {
+                ...originalFile,
+                data: transformed.data,
+                columns: transformed.columns,
+                profile: transformedProfile,
+                transformInfo: transformed.transformInfo
+              };
+            }
+          }
+        }
+
+        return {
+          ...originalFile,
+          data: rawData,
+          columns: rawColumns,
+          profile: profileDataset(rawData, rawColumns),
+          transformInfo: file.transformInfo || null
+        };
+      };
+
+      const chooseBestDimension = (profile, exclude = []) => {
+        const candidates = profile.columns
+          .filter(col => col.role === 'dimension' && !exclude.includes(col.name))
+          .sort((a, b) => {
+            const score = (col) => {
+              let s = 0;
+              if (['geo', 'category'].includes(col.semanticType)) s += 20;
+              if (col.uniqueCount >= 2 && col.uniqueCount <= 12) s += 20;
+              else if (col.uniqueCount > 12 && col.uniqueCount <= 30) s += 10;
+              else if (col.uniqueCount > 30) s -= 10;
+              return s;
+            };
+            return score(b) - score(a);
+          });
+        return candidates[0]?.name || '';
+      };
+
+      const chooseBestMeasure = (profile) => {
+        const priority = /(报名|到岗|完工|人数|数量|金额|收入|gmv|订单|次数|率|比例|count|amount|revenue|rate)/i;
+        const candidates = profile.columns
+          .filter(col => col.role === 'measure')
+          .sort((a, b) => {
+            const sa = (priority.test(a.name) ? 20 : 0) + (a.numericRatio || 0) * 10 - (a.nullRate || 0) * 5;
+            const sb = (priority.test(b.name) ? 20 : 0) + (b.numericRatio || 0) * 10 - (b.nullRate || 0) * 5;
+            return sb - sa;
+          });
+        return candidates[0]?.name || '';
+      };
+
+      const getCurrentFileForMapping = () => {
+        if (viewMode === 'single') {
+          return activeFileIndex !== null ? files[activeFileIndex] : null;
+        }
+        return files.find(f => selectedFileIds.has(f.id)) || null;
+      };
+
+      const inferSeriesByForMapping = (file, xAxis, yAxisCols, preferredSeriesBy = '') => {
+        if (!file || !file.profile || !xAxis || !Array.isArray(yAxisCols) || yAxisCols.length !== 1) return '';
+        const cols = file.columns || [];
+        if (preferredSeriesBy && cols.includes(preferredSeriesBy) && preferredSeriesBy !== xAxis && !yAxisCols.includes(preferredSeriesBy)) {
+          const preferredProfile = file.profile.columns.find(c => c.name === preferredSeriesBy);
+          if (preferredProfile && preferredProfile.role === 'dimension' && preferredProfile.uniqueCount >= 2 && preferredProfile.uniqueCount <= 12) return preferredSeriesBy;
+        }
+
+        const candidates = file.profile.columns
+          .filter(col => {
+            if (col.role !== 'dimension') return false;
+            if (col.name === xAxis || yAxisCols.includes(col.name)) return false;
+            if (!cols.includes(col.name)) return false;
+            return col.uniqueCount >= 2 && col.uniqueCount <= 12;
+          })
+          .sort((a, b) => {
+            const score = (col) => {
+              let s = 0;
+              if (['category', 'geo'].includes(col.semanticType)) s += 30;
+              if (/(行业|品类|类别|类型|岗位|城市|地区|区域|门店|渠道|性别|年龄)/.test(String(col.name))) s += 25;
+              if (col.uniqueCount >= 3 && col.uniqueCount <= 8) s += 20;
+              if (col.uniqueCount > 8) s += 5;
+              s -= (col.nullRate || 0) * 10;
+              return s;
+            };
+            return score(b) - score(a);
+          });
+        return candidates[0]?.name || '';
+      };
+
+      const shouldUsePercentAxisFormat = (file, yAxisCols, chartType = selectedChartType) => {
+        if (chartType === 'percentStackedHorizontalBar' || chartType === 'percentStackedArea') return true;
+        if (!file || !file.profile || !Array.isArray(yAxisCols) || yAxisCols.length === 0) return false;
+        return yAxisCols.every(col => {
+          const profile = file.profile.columns.find(c => c.name === col);
+          return isPercentLikeColumn(profile);
+        });
+      };
+
+      const isPercentLikeColumn = (colProfile) => {
+        if (!colProfile) return false;
+        const name = String(colProfile.name || '');
+        const stats = colProfile.numericStats || {};
+        const nameLooksPercent = /(占比|比例|百分比|率|%|percent|ratio|share)/i.test(name);
+        const valueLooksPercent = colProfile.numericRatio >= 0.75 && (
+          (stats.min >= 0 && stats.max <= 1.05) ||
+          (stats.min >= 0 && stats.max <= 100.5)
+        );
+        return colProfile.role === 'measure' && (colProfile.semanticType === 'rate' || nameLooksPercent) && valueLooksPercent;
+      };
+
+      const detectPercentStackedHorizontalBarPlan = (file, profile) => {
+        if (!file || !file.data || !profile || profile.rowCount < 2) return null;
+        const cols = file.columns || [];
+        const percentProfiles = profile.columns.filter(col => cols.includes(col.name) && isPercentLikeColumn(col));
+        if (percentProfiles.length < 2) return null;
+
+        const categoryCol = chooseBestDimension(profile, []) || profile.dimensions[0] || '';
+        if (!categoryCol) return null;
+
+        const categoryProfile = profile.columns.find(c => c.name === categoryCol);
+        if (!categoryProfile || categoryProfile.uniqueCount < 2) return null;
+
+        const candidateMeasures = percentProfiles.map(c => c.name).slice(0, 8);
+        let validRows = 0;
+        let nearOneRows = 0;
+        let nearHundredRows = 0;
+
+        file.data.forEach(row => {
+          const values = candidateMeasures
+            .map(col => parseNumeric(row[col]))
+            .filter(value => !isNaN(value) && value >= 0);
+          if (values.length < 2) return;
+          const sum = values.reduce((total, value) => total + value, 0);
+          if (sum <= 0) return;
+          validRows += 1;
+          if (Math.abs(sum - 1) <= 0.03) nearOneRows += 1;
+          if (Math.abs(sum - 100) <= 3) nearHundredRows += 1;
+        });
+
+        if (validRows === 0) return null;
+        const rowMatchRatio = Math.max(nearOneRows, nearHundredRows) / validRows;
+        if (rowMatchRatio < 0.75) return null;
+
+        return {
+          category: categoryCol,
+          measures: candidateMeasures,
+          sortBy: candidateMeasures[0],
+          sortOrder: 'asc',
+          valueScale: nearOneRows >= nearHundredRows ? '0-1' : '0-100',
+          confidence: Math.min(0.98, 0.76 + rowMatchRatio * 0.2)
+        };
+      };
+
+      const recommendMapping = (file) => {
+        if (!file || !file.data || file.data.length === 0) return null;
+
+        const profile = file.profile || profileDataset(file.data, file.columns);
+        const cols = file.columns || [];
+        const measures = profile.measures.filter(c => cols.includes(c));
+        const dateFields = profile.dateFields.filter(c => cols.includes(c));
+        const dimensions = profile.dimensions.filter(c => cols.includes(c));
+        const firstMeasure = chooseBestMeasure(profile) || measures[0] || cols.find(c => c && c !== dateFields[0]) || cols[0];
+        const dateField = dateFields[0];
+
+        // 优先识别“一个分类字段 + 多个互补占比字段”的 100% 横向堆叠条形图
+        const percentStackedBarPlan = detectPercentStackedHorizontalBarPlan(file, profile);
+        if (percentStackedBarPlan) {
+          return {
+            mapping: {
+              xAxis: percentStackedBarPlan.category,
+              yAxis: percentStackedBarPlan.measures,
+              seriesBy: ''
+            },
+            type: 'percentStackedHorizontalBar',
+            title: stripFileExt(file.name) || `${percentStackedBarPlan.category}占比分布分析`,
+            transform: {
+              normalize: 'rowPercent',
+              sortBy: percentStackedBarPlan.sortBy,
+              sortOrder: percentStackedBarPlan.sortOrder
+            }
+          };
+        }
+
+        // 上传宽表后已被重塑：优先用“时间 + 指标 + 原始维度”呈现
+        if (file.transformInfo?.enabled) {
+          const periodField = file.transformInfo.periodField;
+          const idCandidate = (file.transformInfo.idFields || []).find(field => {
+            const col = profile.columns.find(c => c.name === field);
+            return col && col.uniqueCount <= 12;
+          });
+
+          if (file.transformInfo.type === 'wideToLong') {
+            return {
+              mapping: {
+                xAxis: periodField,
+                yAxis: [file.transformInfo.valueField],
+                seriesBy: idCandidate || ''
+              },
+              type: idCandidate ? 'line' : 'bar',
+              title: `${file.transformInfo.valueField}趋势`
+            };
+          }
+
+          const metricList = (file.transformInfo.metrics || []).filter(metric => cols.includes(metric));
+          return {
+            mapping: {
+              xAxis: periodField,
+              yAxis: metricList.slice(0, 4),
+              seriesBy: metricList.length === 1 ? (idCandidate || '') : ''
+            },
+            type: 'line',
+            title: `${metricList[0] || '指标'}趋势`
+          };
+        }
+
+        if (dateField && firstMeasure) {
+          const compactMeasures = measures.slice(0, 8);
+          const isCompositionName = (name) => /(年龄|年龄段|岁|性别|学历|城市|地区|区域|岗位|类型|品类|渠道|行业|人群|客群|分层|占比|比例|率|\d+\s*[-—~至]\s*\d+|\d+\+)/i.test(String(name || ''));
+          const compositionMeasures = compactMeasures.length >= 3 && compactMeasures.length <= 8 && compactMeasures.some(isCompositionName);
+          const seriesDim = dimensions.find(dim => {
+            const dimProfile = profile.columns.find(c => c.name === dim);
+            return dimProfile && dimProfile.uniqueCount >= 2 && dimProfile.uniqueCount <= 8 && isCompositionName(dim);
+          });
+
+          if (seriesDim) {
+            return {
+              mapping: { xAxis: dateField, yAxis: [firstMeasure], seriesBy: seriesDim },
+              type: 'percentStackedArea',
+              title: `${seriesDim}${firstMeasure}结构趋势`
+            };
+          }
+
+          if (compositionMeasures) {
+            return {
+              mapping: { xAxis: dateField, yAxis: compactMeasures, seriesBy: '' },
+              type: 'percentStackedArea',
+              title: `${firstMeasure}结构趋势`
+            };
+          }
+
+          return {
+            mapping: { xAxis: dateField, yAxis: compactMeasures.length ? compactMeasures.slice(0, 4) : [firstMeasure], seriesBy: '' },
+            type: 'line',
+            title: `${firstMeasure}趋势`
+          };
+        }
+
+        if (dimensions.length >= 2 && firstMeasure) {
+          const xCol = chooseBestDimension(profile) || dimensions[0];
+          const seriesCol = chooseBestDimension(profile, [xCol]) || '';
+          const seriesProfile = profile.columns.find(c => c.name === seriesCol);
+
+          if (seriesCol && seriesProfile && seriesProfile.uniqueCount <= 12) {
+            return {
+              mapping: { xAxis: xCol, yAxis: [firstMeasure], seriesBy: seriesCol },
+              type: 'stackedBar',
+              title: `${xCol}维度下的${firstMeasure}结构`
+            };
+          }
+
+          return {
+            mapping: { xAxis: xCol, yAxis: [firstMeasure], seriesBy: '' },
+            type: 'horizontalBar',
+            title: `${xCol}${firstMeasure}对比`
+          };
+        }
+
+        if (dimensions.length >= 1 && firstMeasure) {
+          const xCol = chooseBestDimension(profile) || dimensions[0];
+          const xProfile = profile.columns.find(c => c.name === xCol);
+          let type = 'bar';
+          if (xProfile?.uniqueCount > 10) type = 'horizontalBar';
+          if (xProfile?.uniqueCount <= 6 && file.data.length <= 8 && !/(率|比例|占比)/.test(firstMeasure)) type = 'pie';
+
+          return {
+            mapping: { xAxis: xCol, yAxis: [firstMeasure], seriesBy: '' },
+            type,
+            title: `${xCol}${firstMeasure}对比`
+          };
+        }
+
+        // 兜底：兼容原逻辑
+        const firstRow = file.data[0];
+        let xCol = cols.find(c => {
+          const val = firstRow[c];
+          return (typeof val === 'string' && !isNumeric(val)) || val instanceof Date;
+        }) || cols[0];
+
+        let yCols = cols.filter(c => c !== xCol && isNumeric(firstRow[c]));
+        if (yCols.length === 0 && cols.length > 1) {
+          yCols = [cols[cols.length - 1] === xCol ? cols[cols.length - 2] : cols[cols.length - 1]];
+        } else if (yCols.length === 0) {
+          yCols = [cols[0]];
+        }
+
+        return { mapping: { xAxis: xCol, yAxis: yCols.slice(0, 4), seriesBy: '' }, type: 'bar' };
+      };
+
+      const applyRecommendation = (recommended, sourceFile = null) => {
+        if (!recommended) return;
+        setDataMapping({
+          xAxis: recommended.mapping.xAxis || '',
+          yAxis: recommended.mapping.yAxis || [],
+          seriesBy: recommended.mapping.seriesBy || ''
+        });
+        setSelectedChartType(recommended.type || 'bar');
+        const currentFile = sourceFile || getCurrentFileForMapping();
+        const nextFormat = shouldUsePercentAxisFormat(currentFile, recommended.mapping.yAxis || [], recommended.type || 'bar') ? 'percent' : 'value';
+        setStyles(prev => ({
+          ...prev,
+          title: recommended.title ? { ...prev.title, text: recommended.title } : prev.title,
+          yAxis: {
+            ...prev.yAxis,
+            format: nextFormat
+          }
+        }));
+      };
+
+      const addFile = (newFile) => {
+        const enrichedFile = enrichFileForAnalysis(newFile, true);
+        setFiles(prev => {
+          const updated = [...prev, enrichedFile];
+          if (prev.length === 0) {
+            setTimeout(() => {
+              const recommended = recommendMapping(enrichedFile);
+              if (recommended) {
+                applyRecommendation(recommended, enrichedFile);
+                setActiveFileIndex(0);
+                setSelectedFileIds(new Set([enrichedFile.id]));
+              }
+            }, 50);
+          }
+          return updated;
+        });
+      };
+
+      const createEmptyDataset = () => {
+        const newFile = enrichFileForAnalysis({
+          id: Math.random().toString(36).substr(2, 9),
+          name: '演示数据',
+          data: [
+            { '月份': '1月', '旷工率': 5.5, '请假率': 14 },
+            { '月份': '2月', '旷工率': 5.2, '请假率': 12 },
+            { '月份': '3月', '旷工率': 4.0, '请假率': 7 },
+            { '月份': '4月', '旷工率': 3.2, '请假率': 6.8 },
+            { '月份': '5月', '旷工率': 2.8, '请假率': 7.1 },
+            { '月份': '6月', '旷工率': 1.5, '请假率': 5.2 },
+            { '月份': '7月', '旷工率': 0.8, '请假率': 3.8 },
+            { '月份': '8月', '旷工率': 1.0, '请假率': 3.9 },
+            { '月份': '9月', '旷工率': 1.5, '请假率': 4.0 },
+            { '月份': '10月', '旷工率': 1.4, '请假率': 5.8 },
+            { '月份': '11月', '旷工率': 1.2, '请假率': 3.7 },
+            { '月份': '12月', '旷工率': 0.9, '请假率': 3.7 },
+          ],
+          columns: ['月份', '旷工率', '请假率']
+        }, false);
+
+        setFiles(prev => {
+          const updated = [...prev, newFile];
+          if (prev.length === 0) {
+             const recommended = recommendMapping(newFile);
+             if (recommended) {
+                applyRecommendation(recommended, newFile);
+                setActiveFileIndex(0);
+                setSelectedFileIds(new Set([newFile.id]));
+             }
+          }
+          return updated;
+        });
+      };
+
+      const handleFileUpload = (e) => {
+        if (!libsReady || !window.XLSX) return;
+        setErrorMsg('');
+        const uploadedFiles = Array.from(e.target.files);
+        if (uploadedFiles.length === 0) return;
+
+        let processedFiles = [];
+        let loadedCount = 0;
+
+        uploadedFiles.forEach((file) => {
+          const reader = new FileReader();
+          reader.onload = (evt) => {
+            try {
+              const data = new Uint8Array(evt.target.result);
+              const workbook = window.XLSX.read(data, { type: 'array', cellDates: true });
+              const sheetName = workbook.SheetNames[0];
+              const sheet = workbook.Sheets[sheetName];
+              const jsonData = window.XLSX.utils.sheet_to_json(sheet, { defval: '' });
+
+              if (jsonData && jsonData.length > 0) {
+                 const baseFile = {
+                   id: Math.random().toString(36).substr(2, 9),
+                   name: file.name,
+                   data: jsonData,
+                   columns: Object.keys(jsonData[0])
+                 };
+                 processedFiles.push(enrichFileForAnalysis(baseFile, true));
+              } else {
+                 setErrorMsg(`文件 "${file.name}" 为空`);
+              }
+            } catch (error) {
+              setErrorMsg(`文件 "${file.name}" 解析错误`);
+            }
+
+            loadedCount++;
+            if (loadedCount === uploadedFiles.length) {
+               if (processedFiles.length > 0) {
+                  setFiles(prev => {
+                     const updated = [...prev, ...processedFiles];
+                     if (prev.length === 0 || uploadedFiles.length > 1) {
+                        const firstFile = processedFiles[0];
+                        setTimeout(() => {
+                          const recommended = recommendMapping(firstFile);
+                          if (recommended) {
+                            applyRecommendation(recommended, firstFile);
+                            setActiveFileIndex(prev.length);
+                            if (uploadedFiles.length > 1) {
+                                setViewMode('multi');
+                                setSelectedFileIds(new Set(processedFiles.map(f => f.id)));
+                            } else {
+                                setViewMode('single');
+                                setSelectedFileIds(new Set([firstFile.id]));
+                            }
+                          }
+                        }, 50);
+                     } else {
+                        setTimeout(() => {
+                          setSelectedFileIds(currentSet => {
+                             const newSet = new Set(currentSet);
+                             processedFiles.forEach(f => newSet.add(f.id));
+                             return newSet;
+                          });
+                        }, 50);
+                     }
+                     return updated;
+                  });
+               }
+            }
+          };
+          reader.readAsArrayBuffer(file);
+        });
+        e.target.value = '';
+      };
+
+      const handleSaveData = (updatedFile) => {
+        const refreshedFile = enrichFileForAnalysis(updatedFile, false);
+        setFiles(prev => prev.map(f => f.id === updatedFile.id ? refreshedFile : f));
+        setEditingFile(null);
+      };
+
+      const formatDate = (val) => {
+        if (val instanceof Date) {
+          const safeDate = new Date(val.getTime() + 43200000);
+          const y = safeDate.getFullYear();
+          const m = safeDate.getMonth() + 1;
+          const d = safeDate.getDate();
+          return d === 1 ? `${y}-${m.toString().padStart(2, '0')}` : `${y}-${m.toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
+        }
+        return val;
+      };
+
+      const getSortKey = (val) => {
+        if (val instanceof Date) return val.getTime();
+        const text = String(val ?? '').trim();
+        const ym = text.match(/^(\d{4})[-/年](\d{1,2})月?$/);
+        if (ym) return parseInt(ym[1]) * 100 + parseInt(ym[2]);
+        const md = text.match(/^(\d{1,2})月$/);
+        if (md) return parseInt(md[1]);
+        const q = text.match(/^(?:(\d{4})[-/]?)?Q([1-4])$/i);
+        if (q) return (q[1] ? parseInt(q[1]) * 10 : 0) + parseInt(q[2]);
+        const date = Date.parse(text);
+        if (!isNaN(date)) return date;
+        const num = parseFloat(text);
+        if (!isNaN(num)) return num;
+        return text;
+      };
+
+      // --- Data & Rendering ---
+      const chartData = useMemo(() => {
+        if (files.length === 0) return { xAxisData: [], series: [] };
+
+        let targetFiles = [];
+        if (viewMode === 'single') {
+          if (activeFileIndex !== null && files[activeFileIndex]) {
+            targetFiles = [files[activeFileIndex]];
+          }
+        } else {
+          targetFiles = files.filter(f => selectedFileIds.has(f.id));
+        }
+
+        if (targetFiles.length === 0) return { xAxisData: [], series: [] };
+
+        const xAxisCol = dataMapping.xAxis;
+        const yAxisCols = Array.isArray(dataMapping.yAxis) ? dataMapping.yAxis : [];
+        const seriesByCol = dataMapping.seriesBy || '';
+        let allXValues = new Set();
+        let seriesBucket = new Map();
+
+        const addValue = (seriesName, originalCol, xVal, value) => {
+          if (isBlank(xVal)) return;
+          const xFormatted = formatDate(xVal);
+          allXValues.add(xFormatted);
+
+          const numericValue = parseNumeric(value);
+          const safeValue = isNaN(numericValue) ? 0 : numericValue;
+          const bucketKey = `${seriesName}__${originalCol}`;
+
+          if (!seriesBucket.has(bucketKey)) {
+            seriesBucket.set(bucketKey, {
+              name: seriesName,
+              originalCol,
+              values: new Map()
+            });
+          }
+
+          const current = seriesBucket.get(bucketKey).values.get(xFormatted) || 0;
+          seriesBucket.get(bucketKey).values.set(xFormatted, current + safeValue);
+        };
+
+        targetFiles.forEach(file => {
+          if (!file.columns.includes(xAxisCol)) return;
+
+          const validYCols = yAxisCols.filter(y => file.columns.includes(y));
+          if (validYCols.length === 0) return;
+
+          const canUseSeriesBy = seriesByCol && file.columns.includes(seriesByCol) && validYCols.length === 1;
+
+          file.data.forEach(row => {
+            const xVal = row[xAxisCol];
+
+            if (canUseSeriesBy) {
+              const rawSeriesName = isBlank(row[seriesByCol]) ? '未分类' : String(row[seriesByCol]);
+              const seriesName = viewMode === 'single'
+                ? rawSeriesName
+                : `${file.name} - ${rawSeriesName}`;
+              addValue(seriesName, validYCols[0], xVal, row[validYCols[0]]);
+              return;
+            }
+
+            validYCols.forEach(yCol => {
+              const seriesName = viewMode === 'single' ? yCol : `${file.name} - ${yCol}`;
+              addValue(seriesName, yCol, xVal, row[yCol]);
+            });
+          });
+        });
+
+        const sortedXAxis = Array.from(allXValues).sort((a, b) => {
+          const ak = getSortKey(a);
+          const bk = getSortKey(b);
+          if (typeof ak === 'number' && typeof bk === 'number') return ak - bk;
+          return String(ak).localeCompare(String(bk), 'zh-CN', { numeric: true });
+        });
+
+        const finalSeries = Array.from(seriesBucket.values()).map(bucket => ({
+          name: bucket.name,
+          originalCol: bucket.originalCol,
+          data: sortedXAxis.map(xVal => bucket.values.get(xVal) || 0)
+        }));
+
+        return { xAxisData: sortedXAxis, series: finalSeries };
+      }, [files, activeFileIndex, selectedFileIds, viewMode, dataMapping]);
+
+      useEffect(() => {
+        if (!libsReady || !chartRef.current || !window.echarts) return;
+        if (!chartInstance.current) {
+          chartInstance.current = window.echarts.init(chartRef.current);
+        }
+        
+        const renderChart = () => {
+          const { xAxisData, series } = chartData;
+          if (!xAxisData || xAxisData.length === 0 || series.length === 0) {
+            chartInstance.current.clear();
+            chartInstance.current.setOption({
+               title: {
+                 text: '未匹配到有效数据\n\n请在左侧配置面板中选择正确的坐标轴映射',
+                 left: 'center',
+                 top: 'center',
+                 textStyle: { color: '#9ca3af', fontSize: 14, fontWeight: 'normal', lineHeight: 24 }
+               }
+            }, true);
+            return;
+          }
+
+          const isPercentStackedArea = selectedChartType === 'percentStackedArea';
+          const isPercentStackedHorizontalBar = selectedChartType === 'percentStackedHorizontalBar';
+          const isPercentChart = isPercentStackedArea || isPercentStackedHorizontalBar;
+          const isHorizontalChart = selectedChartType === 'horizontalBar' || isPercentStackedHorizontalBar;
+
+          const totalsByIndex = isPercentChart
+            ? xAxisData.map((_, index) => series.reduce((sum, ser) => {
+                const value = parseNumeric(ser.data[index]);
+                return sum + (isNaN(value) ? 0 : Math.max(0, value));
+              }, 0))
+            : [];
+
+          let renderXAxisData = [...xAxisData];
+          let renderSeries = isPercentChart
+            ? series.map(ser => ({
+                ...ser,
+                rawData: ser.data,
+                data: ser.data.map((value, index) => {
+                  const numericValue = parseNumeric(value);
+                  const safeValue = isNaN(numericValue) ? 0 : Math.max(0, numericValue);
+                  const total = totalsByIndex[index] || 0;
+                  if (total <= 0) return 0;
+                  // 兼容 0.32/0.68 与 32/68 两类上传格式，统一转为百分比数值
+                  return Number(((safeValue / total) * 100).toFixed(2));
+                })
+              }))
+            : series;
+
+          if (isPercentStackedHorizontalBar && renderSeries.length > 0) {
+            const firstSeries = renderSeries[0];
+            const sortedIndices = renderXAxisData
+              .map((_, index) => index)
+              .sort((a, b) => {
+                const av = parseNumeric(firstSeries.data[a]);
+                const bv = parseNumeric(firstSeries.data[b]);
+                return (isNaN(av) ? 0 : av) - (isNaN(bv) ? 0 : bv);
+              });
+
+            renderXAxisData = sortedIndices.map(index => renderXAxisData[index]);
+            renderSeries = renderSeries.map(ser => ({
+              ...ser,
+              data: sortedIndices.map(index => ser.data[index]),
+              rawData: ser.rawData ? sortedIndices.map(index => ser.rawData[index]) : ser.rawData
+            }));
+          }
+
+          const getAllNumericValues = (chartSeries) => chartSeries
+            .flatMap(ser => ser.data || [])
+            .map(value => parseNumeric(value))
+            .filter(value => !isNaN(value) && isFinite(value));
+
+          const niceFloor = (value) => {
+            if (!isFinite(value)) return undefined;
+            if (value === 0) return 0;
+            const sign = value < 0 ? -1 : 1;
+            const absValue = Math.abs(value);
+            const exponent = Math.floor(Math.log10(absValue));
+            const base = Math.pow(10, exponent);
+            const fraction = absValue / base;
+            let niceFraction = 1;
+            if (fraction >= 5) niceFraction = 5;
+            else if (fraction >= 2) niceFraction = 2;
+            else niceFraction = 1;
+            return sign * niceFraction * base;
+          };
+
+          const getSmartAxisMin = () => {
+            if (isPercentStackedArea || isPercentStackedHorizontalBar) return 0;
+
+            if (styles.yAxis.minMode === 'zero') return 0;
+
+            if (styles.yAxis.minMode === 'custom') {
+              const customValue = parseNumeric(styles.yAxis.customMin);
+              return isNaN(customValue) ? undefined : customValue;
+            }
+
+            const values = getAllNumericValues(renderSeries);
+            if (values.length === 0) return undefined;
+
+            const minValue = Math.min(...values);
+            const maxValue = Math.max(...values);
+            if (!isFinite(minValue) || !isFinite(maxValue)) return undefined;
+
+            const range = maxValue - minValue;
+            if (range === 0) {
+              if (minValue > 0) return niceFloor(minValue * 0.9);
+              if (minValue < 0) return niceFloor(minValue * 1.1);
+              return 0;
+            }
+
+            const shouldKeepZeroForBar = selectedChartType === 'bar' || selectedChartType === 'stackedBar';
+            if (shouldKeepZeroForBar && minValue >= 0) return 0;
+
+            if (minValue >= 0) {
+              const padded = minValue - range * 0.12;
+              if (padded <= 0) return 0;
+              return niceFloor(padded);
+            }
+
+            if (maxValue <= 0) {
+              return niceFloor(minValue - range * 0.12);
+            }
+
+            return niceFloor(minValue - range * 0.12);
+          };
+
+          const yAxisSmartMin = getSmartAxisMin();
+
+          const option = {
+            backgroundColor: 'transparent',
+            title: {
+              text: styles.title.text,
+              left: 'center',
+              top: 10,
+              textStyle: styles.title
+            },
+            tooltip: { 
+              trigger: 'axis',
+              backgroundColor: 'rgba(255, 255, 255, 0.95)',
+              borderColor: '#e5e7eb',
+              textStyle: { color: '#374151' },
+              confine: true,
+              formatter: isPercentChart ? (params) => {
+                const list = Array.isArray(params) ? params : [params];
+                const title = list[0]?.axisValueLabel || list[0]?.name || '';
+                const rows = list.map(item => {
+                  const value = typeof item.value === 'number' ? item.value : parseNumeric(item.value);
+                  const safeValue = isNaN(value) ? 0 : value;
+                  return `${item.marker}${item.seriesName}: ${safeValue.toFixed(1)}%`;
+                }).join('<br/>');
+                return `<div style="font-weight:600;margin-bottom:6px;">${title}</div>${rows}`;
+              } : undefined
+            },
+            legend: {
+              show: styles.legend.show,
+              top: 50,
+              icon: 'roundRect',
+              itemWidth: 16,
+              itemHeight: 4,
+              textStyle: { color: styles.legend.color, fontSize: styles.legend.fontSize }
+            },
+            grid: { 
+              containLabel: true, 
+              ...styles.grid 
+            },
+            xAxis: selectedChartType === 'pie' || selectedChartType === 'radar' || selectedChartType === 'funnel' ? undefined : {
+              type: isHorizontalChart ? 'value' : 'category',
+              name: isHorizontalChart ? styles.yAxis.name : styles.xAxis.name,
+              data: isHorizontalChart ? undefined : renderXAxisData,
+              axisLabel: { 
+                ...styles.xAxis, 
+                interval: 'auto', 
+                rotate: isHorizontalChart ? 0 : styles.xAxis.rotate, 
+                margin: 14,
+                formatter: isPercentStackedHorizontalBar ? '{value}%' : undefined
+              },
+              axisLine: { 
+                show: true,
+                lineStyle: { color: styles.xAxis.axisLineColor, width: styles.xAxis.axisLineWidth } 
+              },
+              splitLine: { show: isPercentStackedHorizontalBar, lineStyle: { color: '#E5E7EB', type: 'solid' } },
+              min: isPercentStackedHorizontalBar ? 0 : undefined,
+              max: isPercentStackedHorizontalBar ? 100 : undefined,
+              axisTick: { show: false } 
+            },
+            yAxis: selectedChartType === 'pie' || selectedChartType === 'radar' || selectedChartType === 'funnel' ? undefined : {
+              type: isHorizontalChart ? 'category' : 'value',
+              name: isHorizontalChart ? styles.xAxis.name : styles.yAxis.name,
+              data: isHorizontalChart ? renderXAxisData : undefined,
+              axisLabel: {
+                 ...styles.yAxis,
+                 formatter: (!isHorizontalChart && (isPercentStackedArea || styles.yAxis.format === 'percent')) ? '{value}%' : '{value}' 
+              },
+              min: isHorizontalChart ? undefined : yAxisSmartMin,
+              max: isPercentStackedArea ? 100 : undefined,
+              scale: !isHorizontalChart && !isPercentStackedArea && styles.yAxis.minMode !== 'zero',
+              inverse: isPercentStackedHorizontalBar ? true : undefined,
+              splitNumber: isPercentStackedArea ? 5 : undefined,
+              axisLine: { show: false },
+              axisTick: { show: false },
+              splitLine: { 
+                show: styles.yAxis.splitLineShow, 
+                lineStyle: { color: '#E5E7EB', type: 'solid' } 
+              }
+            },
+            color: styles.colors,
+            series: renderSeries.map((ser, idx) => {
+              const defaultColor = styles.colors[idx % styles.colors.length];
+              const colorKey = ser.name;
+              const startColor = styles.seriesColors[colorKey] || defaultColor;
+              const defaultEndColor = 'rgba(255,255,255,0.2)';
+              const endColor = styles.seriesGradientEndColors[colorKey] || defaultEndColor;
+              const isGradient = styles.seriesGradients[colorKey];
+
+              let finalColor = startColor;
+              if (isGradient) {
+                finalColor = new window.echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                  { offset: 0, color: startColor },
+                  { offset: 1, color: endColor }
+                ]);
+              }
+
+              const displayName = styles.legendAliases[ser.name] || ser.name;
+
+              const commonProps = {
+                name: displayName,
+                label: { 
+                  show: isPercentStackedHorizontalBar ? true : styles.series.labelShow, 
+                  position: isPercentStackedHorizontalBar ? 'inside' : (selectedChartType === 'horizontalBar' ? 'right' : 'top'),
+                  color: isPercentStackedHorizontalBar ? (idx === 0 ? '#ffffff' : '#1f2937') : 'inherit',
+                  formatter: isPercentChart ? (params) => {
+                    const value = typeof params.value === 'number' ? params.value : parseNumeric(params.value);
+                    return `${isNaN(value) ? 0 : value.toFixed(1)}%`;
+                  } : undefined
+                },
+                itemStyle: { 
+                  color: finalColor,
+                  borderRadius: isHorizontalChart ? [0, styles.series.borderRadius, styles.series.borderRadius, 0] : [styles.series.borderRadius, styles.series.borderRadius, 0, 0] 
+                },
+                lineStyle: { color: startColor, width: styles.series.lineWidth }
+              };
+
+              if (selectedChartType === 'line' || selectedChartType === 'stackedArea' || isPercentStackedArea) {
+                const isAreaChart = selectedChartType === 'stackedArea' || isPercentStackedArea;
+                return {
+                  ...commonProps,
+                  type: 'line',
+                  stack: isAreaChart ? 'total' : undefined,
+                  areaStyle: isAreaChart ? { opacity: isPercentStackedArea ? 0.78 : 0.7, color: finalColor } : undefined,
+                  data: ser.data,
+                  smooth: styles.series.smoothLine !== false, 
+                  step: undefined,
+                  symbol: styles.series.symbolSize > 0 ? 'circle' : 'none',
+                  symbolSize: styles.series.symbolSize,
+                  lineStyle: { width: styles.series.lineWidth, color: startColor }, 
+                };
+              }
+              if (selectedChartType === 'pie') {
+                return {
+                  ...commonProps,
+                  type: 'pie',
+                  radius: ['40%', '70%'],
+                  data: ser.data.map((val, i) => ({ name: xAxisData[i], value: val })),
+                  itemStyle: { borderRadius: 4, borderColor: '#fff', borderWidth: 2 },
+                  color: styles.colors
+                };
+              }
+              if (selectedChartType === 'radar') {
+                 return {
+                  ...commonProps,
+                  type: 'radar',
+                  data: [{ value: ser.data, name: displayName }],
+                  areaStyle: { opacity: 0.2, color: finalColor },
+                  lineStyle: { color: startColor, width: 2 }
+                };
+              }
+              if (selectedChartType === 'funnel') {
+                return { ...commonProps, type: 'funnel', data: ser.data.map((val, i) => ({ name: xAxisData[i], value: val })) };
+              }
+              if (selectedChartType === 'scatter') {
+                return { ...commonProps, type: 'scatter', data: ser.data, symbolSize: styles.series.symbolSize * 1.5 };
+              }
+              return {
+                ...commonProps,
+                type: 'bar',
+                stack: (selectedChartType === 'stackedBar' || isPercentStackedHorizontalBar) ? 'total' : undefined,
+                data: ser.data,
+                barWidth: styles.series.barWidth
+              };
+            })
+          };
+
+          if (selectedChartType === 'radar') {
+            const allValues = series.flatMap(s => s.data);
+            const maxVal = Math.max(...allValues) || 100;
+            option.radar = {
+              indicator: xAxisData.map(label => ({ name: label, max: maxVal * 1.1 })),
+              axisName: { color: styles.xAxis.color },
+              shape: 'circle'
+            };
+          }
+
+          chartInstance.current.setOption(option, { notMerge: true });
+        };
+
+        renderChart();
+        chartInstance.current?.resize();
+      }, [libsReady, chartData, selectedChartType, styles, viewMode]);
+
+      // --- UI Handlers ---
+      const updateStyle = (category, key, value) => {
+        setStyles(prev => ({ ...prev, [category]: { ...prev[category], [key]: value } }));
+      };
+      const updateSeriesColor = (seriesName, color) => {
+        setStyles(prev => ({ ...prev, seriesColors: { ...prev.seriesColors, [seriesName]: color } }));
+      };
+      const updateSeriesEndColor = (seriesName, color) => {
+        setStyles(prev => ({ ...prev, seriesGradientEndColors: { ...prev.seriesGradientEndColors, [seriesName]: color } }));
+      };
+      const toggleGradient = (seriesName) => {
+        setStyles(prev => ({ ...prev, seriesGradients: { ...prev.seriesGradients, [seriesName]: !prev.seriesGradients[seriesName] } }));
+      };
+      const updateLegendAlias = (originalName, newName) => {
+        setStyles(prev => ({ ...prev, legendAliases: { ...prev.legendAliases, [originalName]: newName } }));
+      };
+      const removeFile = (index) => {
+        const targetFile = files[index];
+        const newFiles = files.filter((_, i) => i !== index);
+        setFiles(newFiles);
+        const newSelected = new Set(selectedFileIds);
+        newSelected.delete(targetFile.id);
+        setSelectedFileIds(newSelected);
+        if (newFiles.length === 0) {
+          setActiveFileIndex(null);
+          setDataMapping({ xAxis: '', yAxis: [], seriesBy: '' });
+        } else if (activeFileIndex >= newFiles.length) {
+          setActiveFileIndex(newFiles.length - 1);
+        }
+      };
+      const toggleFileSelection = (id) => {
+        const newSet = new Set(selectedFileIds);
+        if (newSet.has(id)) newSet.delete(id); else newSet.add(id);
+        setSelectedFileIds(newSet);
+      };
+
+      if (!libsReady) {
+        return (
+          <div className="h-screen flex flex-col items-center justify-center bg-gray-50 text-gray-500">
+            <p className="text-lg font-medium">正在加载可视化引擎...</p>
+            <p className="text-sm text-gray-400 mt-2">首次运行需连接网络下载依赖资源</p>
+          </div>
+        );
+      }
+
+      return (
+        <div className="flex h-screen bg-gray-50 overflow-hidden font-sans text-gray-900">
+          {/* --- Data Editor Modal --- */}
+          {editingFile && (
+            <DataEditor 
+              file={editingFile} 
+              onSave={handleSaveData} 
+              onCancel={() => setEditingFile(null)} 
+            />
+          )}
+
+          {/* --- Left Sidebar --- */}
+          <aside className="w-72 bg-white border-r border-gray-200 flex flex-col shrink-0 z-20 shadow-sm relative">
+            <div className="p-4 border-b border-gray-100 flex items-center gap-2">
+              <div className="w-6 h-6 bg-blue-600 rounded text-white flex items-center justify-center font-bold font-serif italic">I</div>
+              <h1 className="font-bold text-lg tracking-tight">InsightChart Pro</h1>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-6">
+              <section>
+                <div className="flex flex-col gap-3 mb-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">数据源</h2>
+                  </div>
+                  <div className="flex gap-2 w-full">
+                    <label className="flex-1 cursor-pointer text-center bg-blue-600 hover:bg-blue-700 text-white py-1.5 rounded-md transition-colors text-sm font-medium shadow-sm">
+                      导入 Excel
+                      <input type="file" multiple accept=".xlsx, .xls, .csv" className="hidden" onChange={handleFileUpload} />
+                    </label>
+                    <button 
+                      onClick={createEmptyDataset}
+                      className="flex-1 text-center bg-gray-100 hover:bg-gray-200 text-gray-700 py-1.5 rounded-md transition-colors text-sm font-medium"
+                    >
+                      生成演示
+                    </button>
+                  </div>
+                </div>
+                
+                {errorMsg && (
+                   <div className="mb-4 p-3 bg-red-50 text-red-600 text-xs rounded-lg flex gap-2 items-start">
+                     <span>⚠️ {errorMsg}</span>
+                   </div>
+                )}
+
+                {files.length > 0 && (
+                  <div className="flex bg-gray-100 p-1 rounded-lg mb-4">
+                    <button 
+                      onClick={() => setViewMode('single')}
+                      className={`flex-1 flex items-center justify-center gap-1 py-1.5 text-xs font-medium rounded-md transition-all ${viewMode === 'single' ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
+                    >
+                      单文件
+                    </button>
+                    <button 
+                      onClick={() => setViewMode('multi')}
+                      className={`flex-1 flex items-center justify-center gap-1 py-1.5 text-xs font-medium rounded-md transition-all ${viewMode === 'multi' ? 'bg-white shadow text-blue-600' : 'text-gray-500 hover:text-gray-700'}`}
+                    >
+                      多聚合
+                    </button>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  {files.map((file, idx) => (
+                    <div 
+                      key={file.id} 
+                      onClick={() => {
+                        if (viewMode === 'single') setActiveFileIndex(idx);
+                        else toggleFileSelection(file.id);
+                      }}
+                      className={`group relative p-3 rounded-lg border cursor-pointer transition-all ${
+                        (viewMode === 'single' && activeFileIndex === idx) || (viewMode === 'multi' && selectedFileIds.has(file.id))
+                          ? 'bg-blue-50 border-blue-200 ring-1 ring-blue-100' 
+                          : 'bg-white border-gray-200 hover:border-blue-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        {viewMode === 'multi' && (
+                          <input 
+                            type="checkbox" 
+                            checked={selectedFileIds.has(file.id)} 
+                            readOnly 
+                            className="text-blue-600 rounded cursor-pointer"
+                          />
+                        )}
+                        <div className="flex-1 overflow-hidden pr-16">
+                          <p className="text-sm font-medium truncate text-gray-800">{file.name}</p>
+                          <p className="text-[10px] text-gray-400">{file.data.length} 行数据</p>
+                        </div>
+                      </div>
+                      
+                      {/* 纯文字按钮 */}
+                      <div className="absolute right-2 top-3 flex gap-2">
+                        <button 
+                          onClick={(e) => { e.stopPropagation(); setEditingFile(file); }}
+                          className="text-[11px] text-blue-600 hover:underline font-medium"
+                        >
+                          编辑
+                        </button>
+                        {viewMode === 'single' && (
+                          <button 
+                            onClick={(e) => { e.stopPropagation(); removeFile(idx); }}
+                            className="text-[11px] text-red-500 hover:underline font-medium"
+                          >
+                            删除
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {(viewMode === 'single' ? files[activeFileIndex] : files.find(f => selectedFileIds.has(f.id))) && (
+                <section className="space-y-5 pt-4 border-t border-gray-100 animate-in fade-in slide-in-from-left-4 duration-500">
+                  <div className="flex items-center justify-between">
+                     <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+                       {viewMode === 'single' ? '维度映射' : '公共坐标轴设置'}
+                     </h2>
+                     <button 
+                       onClick={() => {
+                         const f = viewMode === 'single' ? files[activeFileIndex] : files.find(f => selectedFileIds.has(f.id));
+                         const rec = recommendMapping(f);
+                         if(rec) {
+                           applyRecommendation(rec, f);
+                         }
+                       }}
+                       className="text-[10px] text-blue-600 hover:underline font-medium"
+                     >
+                       自动推荐
+                     </button>
+                  </div>
+                  
+                  <div className="space-y-4">
+                    <div className="bg-gray-50 p-3 rounded-lg border border-gray-200">
+                      <label className="text-xs text-gray-600 mb-2 block font-medium">
+                        X 轴 (横轴)
+                      </label>
+                      <select 
+                        className="w-full text-sm p-2 bg-white border border-gray-200 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
+                        value={dataMapping.xAxis}
+                        onChange={(e) => {
+                          const nextXAxis = e.target.value;
+                          const file = getCurrentFileForMapping();
+                          setDataMapping(prev => {
+                            const nextSeriesBy = inferSeriesByForMapping(file, nextXAxis, prev.yAxis, prev.seriesBy);
+                            setStyles(stylePrev => ({
+                              ...stylePrev,
+                              yAxis: {
+                                ...stylePrev.yAxis,
+                                format: shouldUsePercentAxisFormat(file, prev.yAxis, selectedChartType) ? 'percent' : 'value'
+                              }
+                            }));
+                            return { ...prev, xAxis: nextXAxis, seriesBy: nextSeriesBy };
+                          });
+                        }}
+                      >
+                        {(viewMode === 'single' ? files[activeFileIndex] : files.find(f => selectedFileIds.has(f.id)))?.columns.map(col => (
+                          <option key={col} value={col}>{col}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="bg-gray-50 p-3 rounded-lg border border-gray-200">
+                      <label className="text-xs text-gray-600 mb-2 block font-medium">
+                        Y 轴 (纵轴)
+                      </label>
+                      <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
+                        {(viewMode === 'single' ? files[activeFileIndex] : files.find(f => selectedFileIds.has(f.id)))?.columns.map(col => (
+                          <label key={col} className={`flex items-center gap-2 p-2 rounded cursor-pointer transition-colors ${dataMapping.yAxis.includes(col) ? 'bg-white shadow-sm border border-gray-100' : 'hover:bg-gray-200/50'}`}>
+                            <input 
+                              type="checkbox" 
+                              className="rounded text-blue-600 focus:ring-blue-500"
+                              checked={dataMapping.yAxis.includes(col)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                const file = getCurrentFileForMapping();
+                                setDataMapping(prev => {
+                                  const nextYAxis = checked ? [...prev.yAxis, col] : prev.yAxis.filter(y => y !== col);
+                                  const nextSeriesBy = inferSeriesByForMapping(file, prev.xAxis, nextYAxis, prev.seriesBy);
+                                  setStyles(stylePrev => ({
+                                    ...stylePrev,
+                                    yAxis: {
+                                      ...stylePrev.yAxis,
+                                      format: shouldUsePercentAxisFormat(file, nextYAxis, selectedChartType) ? 'percent' : 'value'
+                                    }
+                                  }));
+                                  return {
+                                    ...prev,
+                                    yAxis: nextYAxis,
+                                    seriesBy: nextSeriesBy
+                                  };
+                                });
+                              }}
+                            />
+                            <span className="text-xs text-gray-700 truncate">{col}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              )}
+            </div>
+          </aside>
+
+          {/* --- Main Area --- */}
+          <main className="flex-1 flex flex-col min-w-0 bg-white z-10">
+            <header className="h-14 border-b border-gray-200 px-6 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 overflow-x-auto py-2 no-scrollbar max-w-2xl">
+                {CHART_TYPES.map(type => (
+                  <button
+                    key={type.id}
+                    onClick={() => setSelectedChartType(type.id)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all whitespace-nowrap ${
+                      selectedChartType === type.id 
+                      ? 'bg-gray-900 text-white shadow-lg shadow-gray-200' 
+                      : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    {type.name}
+                  </button>
+                ))}
+              </div>
+              <button 
+                disabled={chartData.series.length === 0}
+                onClick={() => {
+                  if (chartInstance.current) {
+                    const url = chartInstance.current.getDataURL({ type: 'png', backgroundColor: null, pixelRatio: 4 });
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = `${styles.title.text || 'chart'}_HD.png`;
+                    link.click();
+                  }
+                }}
+                className="px-4 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm"
+              >
+                导出高清图 (4x)
+              </button>
+            </header>
+
+            <div className="flex-1 p-6 relative overflow-auto flex items-center justify-center" style={{ backgroundImage: 'radial-gradient(#e5e7eb 1px, transparent 1px)', backgroundSize: '20px 20px' }}>
+              {/* 空白界面：如果没有文件，主区域就什么都不显示，只保留网格背景 */}
+              {files.length === 0 ? null : (
+                <div 
+                  ref={chartContainerRef}
+                  className="bg-transparent relative overflow-hidden resize-both border border-dashed border-gray-300 hover:border-blue-400 transition-colors"
+                  style={{
+                    width: styles.chartSize.width, 
+                    height: styles.chartSize.height,
+                    minWidth: '400px',
+                    minHeight: '300px',
+                    resize: 'both' 
+                  }}
+                >
+                   <div className="absolute bottom-0 right-0 w-3 h-3 cursor-nwse-resize bg-gray-300" style={{clipPath: 'polygon(100% 0, 100% 100%, 0 100%)'}}></div>
+                   <div className="w-full h-full" ref={chartRef} />
+                </div>
+              )}
+            </div>
+          </main>
+
+          {/* --- Right Sidebar --- */}
+          <aside className="w-80 bg-white border-l border-gray-200 flex flex-col shrink-0 z-20 shadow-sm relative overflow-y-auto">
+            <div className="p-4 border-b border-gray-100 bg-white sticky top-0 z-20 flex justify-between items-center backdrop-blur-md bg-white/80">
+              <div className="flex items-center gap-2 text-gray-800 font-bold">
+                <span>样式设计</span>
+              </div>
+              <button 
+                 onClick={() => setStyles(DEFAULT_STYLES)}
+                 className="text-xs text-blue-600 hover:underline"
+              >
+                恢复默认
+              </button>
+            </div>
+
+            <div className="p-5 space-y-8">
+              {/* 画布尺寸 & Grid 边距 */}
+              <div className="space-y-4">
+                <div className="border-l-2 border-blue-500 pl-2 font-bold text-gray-700 text-xs uppercase tracking-widest">
+                   画布尺寸 (px/%)
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <span className="text-[10px] text-gray-500 mb-1 block">总宽度</span>
+                    <input 
+                      type="text" 
+                      className="w-full p-2 text-xs border border-gray-200 rounded-md"
+                      value={styles.chartSize.width}
+                      onChange={(e) => updateStyle('chartSize', 'width', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 mb-1 block">总高度</span>
+                    <input 
+                       type="text" 
+                       className="w-full p-2 text-xs border border-gray-200 rounded-md"
+                       value={styles.chartSize.height}
+                       onChange={(e) => updateStyle('chartSize', 'height', e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-gray-100">
+                   <div className="border-l-2 border-blue-500 pl-2 font-bold text-gray-700 text-xs uppercase tracking-widest mb-3">
+                      绘图区边距 (Grid)
+                   </div>
+                   <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="text-[10px] text-gray-500 mb-1 block">上边距 (Top)</span>
+                        <input 
+                          type="text" 
+                          className="w-full p-2 text-xs border border-gray-200 rounded-md"
+                          value={styles.grid.top}
+                          onChange={(e) => updateStyle('grid', 'top', e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-gray-500 mb-1 block">下边距 (Bottom)</span>
+                        <input 
+                          type="text" 
+                          className="w-full p-2 text-xs border border-gray-200 rounded-md"
+                          value={styles.grid.bottom}
+                          onChange={(e) => updateStyle('grid', 'bottom', e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-gray-500 mb-1 block">左边距 (Left)</span>
+                        <input 
+                          type="text" 
+                          className="w-full p-2 text-xs border border-gray-200 rounded-md"
+                          value={styles.grid.left}
+                          onChange={(e) => updateStyle('grid', 'left', e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-gray-500 mb-1 block">右边距 (Right)</span>
+                        <input 
+                          type="text" 
+                          className="w-full p-2 text-xs border border-gray-200 rounded-md"
+                          value={styles.grid.right}
+                          onChange={(e) => updateStyle('grid', 'right', e.target.value)}
+                        />
+                      </div>
+                   </div>
+                </div>
+              </div>
+
+              {/* 标题 */}
+              <div className="space-y-4">
+                 <div className="border-l-2 border-blue-500 pl-2 font-bold text-gray-700 text-xs uppercase tracking-widest">
+                    标题样式
+                 </div>
+                 <input 
+                    type="text" 
+                    className="w-full p-3 text-sm border border-gray-200 rounded-xl bg-gray-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                    placeholder="输入图表标题"
+                    value={styles.title.text}
+                    onChange={(e) => updateStyle('title', 'text', e.target.value)}
+                 />
+                 <div className="flex gap-2">
+                    <div className="flex-1 relative">
+                       <input 
+                        type="color" 
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        onChange={(e) => updateStyle('title', 'color', e.target.value)}
+                      />
+                      <div className="w-full h-9 rounded-lg border border-gray-200 flex items-center gap-2 px-2" style={{backgroundColor: styles.title.color + '10'}}>
+                        <div className="w-4 h-4 rounded-full border border-gray-200 shadow-sm" style={{backgroundColor: styles.title.color}} />
+                        <span className="text-xs text-gray-500">{styles.title.color}</span>
+                      </div>
+                    </div>
+                    <select 
+                      className="w-20 h-9 text-xs pl-2 bg-white border border-gray-200 rounded-lg outline-none"
+                      value={styles.title.fontSize}
+                      onChange={(e) => updateStyle('title', 'fontSize', parseInt(e.target.value))}
+                    >
+                      {[12, 14, 16, 18, 20, 24, 28, 36].map(s => <option key={s} value={s}>{s}px</option>)}
+                    </select>
+                 </div>
+              </div>
+
+              {/* 坐标轴设置 */}
+              <div className="space-y-4">
+                 <div className="border-l-2 border-blue-500 pl-2 font-bold text-gray-700 text-xs uppercase tracking-widest">
+                    坐标轴设置
+                 </div>
+                 <div className="bg-gray-50 p-4 rounded-xl space-y-3">
+                   <div className="flex items-center justify-between">
+                     <span className="text-xs font-medium text-gray-600">纵轴格式</span>
+                     <div className="flex bg-gray-200 rounded-md p-0.5">
+                       <button 
+                         onClick={() => updateStyle('yAxis', 'format', 'value')}
+                         className={`px-3 py-1 text-[10px] rounded-sm transition-all ${styles.yAxis.format === 'value' ? 'bg-white shadow text-blue-600 font-medium' : 'text-gray-500'}`}
+                       >
+                         数值
+                       </button>
+                       <button 
+                         onClick={() => updateStyle('yAxis', 'format', 'percent')}
+                         className={`px-3 py-1 text-[10px] rounded-sm transition-all ${styles.yAxis.format === 'percent' ? 'bg-white shadow text-blue-600 font-medium' : 'text-gray-500'}`}
+                       >
+                         百分比
+                       </button>
+                     </div>
+                   </div>
+                   
+                   <div className="pt-3 border-t border-gray-200 space-y-2">
+                     <div className="flex items-center justify-between">
+                       <span className="text-xs font-medium text-gray-600">Y轴起始值</span>
+                       <select
+                         className="w-24 p-1 text-xs border rounded bg-white"
+                         value={styles.yAxis.minMode || 'smart'}
+                         onChange={(e) => updateStyle('yAxis', 'minMode', e.target.value)}
+                       >
+                         <option value="smart">智能</option>
+                         <option value="zero">从0开始</option>
+                         <option value="custom">自定义</option>
+                       </select>
+                     </div>
+                     {styles.yAxis.minMode === 'custom' && (
+                       <input
+                         type="number"
+                         className="w-full p-2 text-xs border border-gray-200 rounded-md bg-white"
+                         placeholder="请输入Y轴起始值，例如 500"
+                         value={styles.yAxis.customMin || ''}
+                         onChange={(e) => updateStyle('yAxis', 'customMin', e.target.value)}
+                       />
+                     )}
+                     <p className="text-[10px] text-gray-400 leading-relaxed">
+                       智能模式会根据当前图表数据自动选择更合适的起点；柱状图和百分比图默认保留0起点，避免比例误读。
+                     </p>
+                   </div>
+
+                   <div className="flex items-center justify-between">
+                     <span className="text-xs font-medium text-gray-600">横向网格线</span>
+                     <input 
+                       type="checkbox" 
+                       className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500"
+                       checked={styles.yAxis.splitLineShow}
+                       onChange={(e) => updateStyle('yAxis', 'splitLineShow', e.target.checked)}
+                     />
+                   </div>
+
+                   <div className="flex items-center justify-between">
+                     <span className="text-xs font-medium text-gray-600">X轴标签旋转</span>
+                     <div className="flex items-center gap-2">
+                        <input 
+                          type="range" 
+                          min="0" 
+                          max="90" 
+                          step="15"
+                          className="w-20 h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                          value={styles.xAxis.rotate || 0}
+                          onChange={(e) => updateStyle('xAxis', 'rotate', parseInt(e.target.value))}
+                        />
+                        <span className="text-[10px] text-gray-500 w-5 text-right">{styles.xAxis.rotate}°</span>
+                     </div>
+                   </div>
+                 </div>
+              </div>
+
+              {/* 全局配色盘 */}
+              <div className="space-y-3">
+                 <div className="border-l-2 border-blue-500 pl-2 font-bold text-gray-700 text-xs uppercase tracking-widest">
+                    全局配色盘
+                 </div>
+                 <div className="grid grid-cols-5 gap-2">
+                    {styles.colors.map((c, i) => (
+                      <div key={i} className="relative group aspect-square">
+                        <input 
+                          type="color" 
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                          onChange={(e) => {
+                            const newColors = [...styles.colors];
+                            newColors[i] = e.target.value;
+                            setStyles(prev => ({ ...prev, colors: newColors }));
+                          }}
+                        />
+                        <div className="w-full h-full rounded-lg shadow-sm border border-gray-100 transition-transform group-hover:scale-110" style={{backgroundColor: c}} />
+                      </div>
+                    ))}
+                 </div>
+              </div>
+
+              {/* 图例设置 */}
+              <div className="space-y-4">
+                 <div className="border-l-2 border-blue-500 pl-2 font-bold text-gray-700 text-xs uppercase tracking-widest">
+                    图例设置
+                 </div>
+                 <div className="bg-gray-50 p-4 rounded-xl space-y-3">
+                   <div className="flex items-center justify-between">
+                     <span className="text-xs font-medium text-gray-600">显示图例</span>
+                     <input 
+                       type="checkbox" 
+                       className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500"
+                       checked={styles.legend.show}
+                       onChange={(e) => updateStyle('legend', 'show', e.target.checked)}
+                     />
+                   </div>
+                   <div className="flex items-center justify-between">
+                     <span className="text-xs font-medium text-gray-600">文字大小</span>
+                     <select 
+                      className="w-20 p-1 text-xs border rounded"
+                      value={styles.legend.fontSize}
+                      onChange={(e) => updateStyle('legend', 'fontSize', parseInt(e.target.value))}
+                     >
+                       {[10, 12, 14, 16].map(s => <option key={s} value={s}>{s}px</option>)}
+                     </select>
+                   </div>
+                   <div className="pt-2 border-t border-gray-200 space-y-2">
+                     <span className="text-[10px] text-gray-400 block mb-1">重命名图例 (Alias)</span>
+                     {chartData.series.map(ser => (
+                       <div key={ser.name} className="flex items-center gap-2">
+                         <div className="w-2 h-2 rounded-full bg-blue-400 flex-shrink-0" />
+                         <input 
+                           type="text"
+                           className="w-full text-xs p-1 border border-gray-200 rounded bg-white"
+                           placeholder={ser.name}
+                           value={styles.legendAliases[ser.name] || ''}
+                           onChange={(e) => updateLegendAlias(ser.name, e.target.value)}
+                         />
+                       </div>
+                     ))}
+                   </div>
+                 </div>
+              </div>
+
+              {/* 系列颜色与样式 */}
+              {chartData.series.length > 0 && selectedChartType !== 'pie' && (
+                 <div className="space-y-3">
+                   <div className="border-l-2 border-blue-500 pl-2 font-bold text-gray-700 text-xs uppercase tracking-widest">
+                      系列独立样式 (双端渐变)
+                   </div>
+                   <div className="space-y-3 bg-gray-50 p-3 rounded-xl border border-gray-200 max-h-[300px] overflow-y-auto">
+                     {chartData.series.map((ser, idx) => {
+                        const colKey = ser.name; 
+                        const defaultColor = styles.colors[idx % styles.colors.length];
+                        const startColor = styles.seriesColors[colKey] || defaultColor;
+                        const endColor = styles.seriesGradientEndColors[colKey] || 'rgba(255,255,255,0.2)';
+                        const isGradient = styles.seriesGradients[colKey];
+
+                        return (
+                          <div key={colKey} className="flex flex-col gap-2 p-2 border-b border-gray-200 last:border-0 bg-white rounded-md shadow-sm">
+                             <div className="flex items-center justify-between">
+                                <span className="text-xs text-gray-700 font-medium truncate w-32" title={colKey}>{colKey}</span>
+                                <button 
+                                  onClick={() => toggleGradient(colKey)}
+                                  className={`px-2 py-0.5 text-[10px] rounded border transition-colors ${isGradient ? 'bg-blue-100 text-blue-700 border-blue-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}
+                                >
+                                  {isGradient ? '渐变 ON' : '渐变 OFF'}
+                                </button>
+                             </div>
+                             
+                             <div className="flex items-center gap-1">
+                                <div className="relative w-5 h-5 rounded border border-gray-300 overflow-hidden cursor-pointer flex-shrink-0 group">
+                                   <input 
+                                     type="color" 
+                                     className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                                     value={startColor}
+                                     onChange={(e) => updateSeriesColor(colKey, e.target.value)}
+                                   />
+                                   <div className="w-full h-full" style={{ backgroundColor: startColor }} />
+                                </div>
+                                <input 
+                                   type="text" 
+                                   className="w-16 text-[10px] p-1 border border-gray-200 rounded font-mono uppercase"
+                                   value={startColor}
+                                   onChange={(e) => updateSeriesColor(colKey, e.target.value)}
+                                   maxLength={7}
+                                />
+
+                                {isGradient && (
+                                  <>
+                                    <span className="text-gray-400 text-xs px-1">→</span>
+                                    <div className="relative w-5 h-5 rounded border border-gray-300 overflow-hidden cursor-pointer flex-shrink-0 group">
+                                       <input 
+                                         type="color" 
+                                         className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                                         value={endColor.startsWith('#') ? endColor : '#ffffff'}
+                                         onChange={(e) => updateSeriesEndColor(colKey, e.target.value)}
+                                       />
+                                       <div className="w-full h-full" style={{ backgroundColor: endColor }} />
+                                    </div>
+                                    <input 
+                                       type="text" 
+                                       className="w-16 text-[10px] p-1 border border-gray-200 rounded font-mono uppercase"
+                                       value={endColor}
+                                       onChange={(e) => updateSeriesEndColor(colKey, e.target.value)}
+                                       maxLength={20}
+                                       placeholder="Hex"
+                                    />
+                                  </>
+                                )}
+                             </div>
+                          </div>
+                        );
+                     })}
+                   </div>
+                 </div>
+              )}
+
+              {/* 图形细节 */}
+              <div className="space-y-4 pb-12">
+                 <div className="border-l-2 border-blue-500 pl-2 font-bold text-gray-700 text-xs uppercase tracking-widest">
+                    图表元素
+                 </div>
+                 <div className="bg-gray-50 p-4 rounded-xl space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-gray-600">显示数值标签</span>
+                      <input 
+                        type="checkbox" 
+                        className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500"
+                        checked={styles.series.labelShow}
+                        onChange={(e) => updateStyle('series', 'labelShow', e.target.checked)}
+                      />
+                    </div>
+                    
+                    {(selectedChartType.includes('bar') || selectedChartType.includes('Bar')) && (
+                      <>
+                        <div className="space-y-2">
+                          <div className="flex justify-between text-xs text-gray-500">
+                            <span>柱子宽度</span>
+                            <span>{styles.series.barWidth}</span>
+                          </div>
+                          <input 
+                            type="range" min="10" max="90" step="5"
+                            className="w-full h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                            value={parseInt(styles.series.barWidth)}
+                            onChange={(e) => updateStyle('series', 'barWidth', `${e.target.value}%`)}
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <div className="flex justify-between text-xs text-gray-500">
+                            <span>圆角半径</span>
+                            <span>{styles.series.borderRadius}px</span>
+                          </div>
+                          <input 
+                            type="range" min="0" max="20"
+                            className="w-full h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                            value={styles.series.borderRadius}
+                            onChange={(e) => updateStyle('series', 'borderRadius', parseInt(e.target.value))}
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    {(selectedChartType === 'line' || selectedChartType === 'scatter' || selectedChartType === 'stackedArea' || selectedChartType === 'percentStackedArea') && (
+                      <>
+                        {(selectedChartType === 'line' || selectedChartType === 'stackedArea' || selectedChartType === 'percentStackedArea') && (
+                          <div className="space-y-2">
+                            <div className="flex justify-between text-xs text-gray-500">
+                              <span>线条形态</span>
+                              <span>{styles.series.smoothLine === false ? '普通折线' : '圆滑曲线'}</span>
+                            </div>
+                            <div className="flex bg-gray-200 rounded-md p-0.5">
+                              <button
+                                onClick={() => updateStyle('series', 'smoothLine', false)}
+                                className={`flex-1 px-3 py-1 text-[10px] rounded-sm transition-all ${styles.series.smoothLine === false ? 'bg-white shadow text-blue-600 font-medium' : 'text-gray-500'}`}
+                              >
+                                普通折线
+                              </button>
+                              <button
+                                onClick={() => updateStyle('series', 'smoothLine', true)}
+                                className={`flex-1 px-3 py-1 text-[10px] rounded-sm transition-all ${styles.series.smoothLine !== false ? 'bg-white shadow text-blue-600 font-medium' : 'text-gray-500'}`}
+                              >
+                                圆滑曲线
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        <div className="space-y-2">
+                          <div className="flex justify-between text-xs text-gray-500">
+                            <span>线条粗细</span>
+                            <span>{styles.series.lineWidth}px</span>
+                          </div>
+                          <input 
+                            type="range" min="1" max="10"
+                            className="w-full h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                            value={styles.series.lineWidth}
+                            onChange={(e) => updateStyle('series', 'lineWidth', parseInt(e.target.value))}
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <div className="flex justify-between text-xs text-gray-500">
+                            <span>圆点大小 (为0则隐藏)</span>
+                            <span>{styles.series.symbolSize}px</span>
+                          </div>
+                          <input 
+                            type="range" min="0" max="20"
+                            className="w-full h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                            value={styles.series.symbolSize}
+                            onChange={(e) => updateStyle('series', 'symbolSize', parseInt(e.target.value))}
+                          />
+                        </div>
+                      </>
+                    )}
+                 </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      );
+    };
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
