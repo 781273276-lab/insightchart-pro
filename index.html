@@ -616,6 +616,19 @@
         return colProfile.role === 'measure' && (colProfile.semanticType === 'rate' || nameLooksPercent) && valueLooksPercent;
       };
 
+      const getChartTypeForYAxisSelection = (file, yAxisCols, fallbackType = selectedChartType) => {
+        if (!file || !file.parseInfo || file.parseInfo.type !== 'multi_header_to_long') return fallbackType;
+        if (!Array.isArray(yAxisCols) || yAxisCols.length !== 1) return fallbackType;
+
+        const yCol = yAxisCols[0];
+        const profile = file.profile?.columns?.find(c => c.name === yCol);
+        if (isPercentLikeColumn(profile) || /(占比|比例|百分比|率|%|percent|ratio|share)/i.test(String(yCol))) {
+          return 'percentStackedArea';
+        }
+
+        return 'line';
+      };
+
       const detectPercentStackedHorizontalBarPlan = (file, profile) => {
         if (!file || !file.data || !profile || profile.rowCount < 2) return null;
         const cols = file.columns || [];
@@ -669,6 +682,26 @@
         const dimensions = profile.dimensions.filter(c => cols.includes(c));
         const firstMeasure = chooseBestMeasure(profile) || measures[0] || cols.find(c => c && c !== dateFields[0]) || cols[0];
         const dateField = dateFields[0];
+
+        // 多级表头转长表后的专用推荐：年份做X轴，年龄段/性别等做系列，指标只选“出勤人数”或“占比”其中一个
+        if (file.parseInfo && file.parseInfo.type === 'multi_header_to_long') {
+          const idFields = file.parseInfo.idFields || [];
+          const categoryField = file.parseInfo.categoryField || dimensions.find(dim => dim !== dateField) || '';
+          const metrics = (file.parseInfo.metrics || []).filter(metric => cols.includes(metric));
+          const xField = dateField || idFields.find(field => cols.includes(field)) || cols[0];
+          const percentMetric = metrics.find(metric => /(占比|比例|百分比|率|%|percent|ratio|share)/i.test(metric));
+          const countMetric = metrics.find(metric => /(人数|数量|出勤|count|num|number)/i.test(metric));
+          const chosenMetric = percentMetric || countMetric || metrics[0] || firstMeasure;
+
+          if (xField && categoryField && chosenMetric) {
+            const isPercentMetric = /(占比|比例|百分比|率|%|percent|ratio|share)/i.test(chosenMetric);
+            return {
+              mapping: { xAxis: xField, yAxis: [chosenMetric], seriesBy: categoryField },
+              type: isPercentMetric ? 'percentStackedArea' : 'line',
+              title: isPercentMetric ? `${countMetric || ''}${chosenMetric}结构趋势`.replace(/^占比/, '出勤人数占比') : `${chosenMetric}趋势`
+            };
+          }
+        }
 
         // 优先识别“一个分类字段 + 多个互补占比字段”的 100% 横向堆叠条形图
         const percentStackedBarPlan = detectPercentStackedHorizontalBarPlan(file, profile);
@@ -1801,13 +1834,20 @@
                                 const checked = e.target.checked;
                                 const file = getCurrentFileForMapping();
                                 setDataMapping(prev => {
-                                  const nextYAxis = checked ? [...prev.yAxis, col] : prev.yAxis.filter(y => y !== col);
+                                  const isMultiHeaderLong = file?.parseInfo?.type === 'multi_header_to_long';
+                                  const nextYAxis = isMultiHeaderLong
+                                    ? (checked ? [col] : [])
+                                    : (checked ? [...prev.yAxis, col] : prev.yAxis.filter(y => y !== col));
+                                  const nextChartType = getChartTypeForYAxisSelection(file, nextYAxis, selectedChartType);
                                   const nextSeriesBy = inferSeriesByForMapping(file, prev.xAxis, nextYAxis, prev.seriesBy);
+                                  if (nextChartType !== selectedChartType) {
+                                    setSelectedChartType(nextChartType);
+                                  }
                                   setStyles(stylePrev => ({
                                     ...stylePrev,
                                     yAxis: {
                                       ...stylePrev.yAxis,
-                                      format: shouldUsePercentAxisFormat(file, nextYAxis, selectedChartType) ? 'percent' : 'value'
+                                      format: shouldUsePercentAxisFormat(file, nextYAxis, nextChartType) ? 'percent' : 'value'
                                     }
                                   }));
                                   return {
