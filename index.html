@@ -512,7 +512,8 @@
                 data: transformed.data,
                 columns: transformed.columns,
                 profile: transformedProfile,
-                transformInfo: transformed.transformInfo
+                transformInfo: transformed.transformInfo,
+                parseInfo: file.parseInfo || null
               };
             }
           }
@@ -523,7 +524,8 @@
           data: rawData,
           columns: rawColumns,
           profile: profileDataset(rawData, rawColumns),
-          transformInfo: file.transformInfo || null
+          transformInfo: file.transformInfo || null,
+          parseInfo: file.parseInfo || null
         };
       };
 
@@ -875,6 +877,199 @@
         });
       };
 
+
+      const getCellDisplayValue = (value) => {
+        if (value === null || value === undefined) return '';
+        return String(value).trim();
+      };
+
+      const makeUniqueColumnNames = (columns) => {
+        const seen = {};
+        return columns.map((col, index) => {
+          const base = getCellDisplayValue(col) || `字段${index + 1}`;
+          if (!seen[base]) {
+            seen[base] = 1;
+            return base;
+          }
+          seen[base] += 1;
+          return `${base}_${seen[base] - 1}`;
+        });
+      };
+
+      const sheetToFilledMatrix = (sheet) => {
+        const range = sheet['!ref'] ? window.XLSX.utils.decode_range(sheet['!ref']) : null;
+        if (!range) return [];
+
+        const rowCount = range.e.r - range.s.r + 1;
+        const colCount = range.e.c - range.s.c + 1;
+        const matrix = Array.from({ length: rowCount }, () => Array.from({ length: colCount }, () => ''));
+
+        for (let r = range.s.r; r <= range.e.r; r++) {
+          for (let c = range.s.c; c <= range.e.c; c++) {
+            const addr = window.XLSX.utils.encode_cell({ r, c });
+            const cell = sheet[addr];
+            if (cell) matrix[r - range.s.r][c - range.s.c] = cell.v ?? '';
+          }
+        }
+
+        // 将合并单元格的左上角值填充到被合并覆盖的所有单元格，避免解析出 __EMPTY
+        (sheet['!merges'] || []).forEach(merge => {
+          const topLeft = matrix[merge.s.r - range.s.r]?.[merge.s.c - range.s.c] ?? '';
+          for (let r = merge.s.r; r <= merge.e.r; r++) {
+            for (let c = merge.s.c; c <= merge.e.c; c++) {
+              if (matrix[r - range.s.r]) matrix[r - range.s.r][c - range.s.c] = topLeft;
+            }
+          }
+        });
+
+        // 去掉完全空白的行和列，避免尾部空列影响字段识别
+        const nonEmptyRows = matrix.filter(row => row.some(v => !isBlank(v)));
+        if (nonEmptyRows.length === 0) return [];
+
+        const maxCols = Math.max(...nonEmptyRows.map(row => row.length));
+        const nonEmptyColIndexes = [];
+        for (let c = 0; c < maxCols; c++) {
+          if (nonEmptyRows.some(row => !isBlank(row[c]))) nonEmptyColIndexes.push(c);
+        }
+
+        return nonEmptyRows.map(row => nonEmptyColIndexes.map(c => row[c] ?? ''));
+      };
+
+      const inferMultiHeaderCategoryField = (subHeaders) => {
+        const joined = subHeaders.join(' ');
+        if (/(岁|年龄|年龄段)/.test(joined)) return '年龄段';
+        if (/(男|女|性别)/.test(joined)) return '性别';
+        if (/(城市|地区|区域|省|市)/.test(joined)) return '地区';
+        if (/(岗位|职位|工种)/.test(joined)) return '岗位';
+        if (/(行业|品类|类型|类别|分类)/.test(joined)) return '类别';
+        return '类别';
+      };
+
+      const parseTwoRowHeaderSheet = (matrix, fileName = '') => {
+        if (!matrix || matrix.length < 3) return null;
+
+        const topRow = matrix[0].map(getCellDisplayValue);
+        const subRow = matrix[1].map(getCellDisplayValue);
+        const dataRows = matrix.slice(2).filter(row => row.some(v => !isBlank(v)));
+        if (dataRows.length === 0) return null;
+
+        const colCount = Math.max(topRow.length, subRow.length);
+        const headerItems = [];
+        for (let c = 0; c < colCount; c++) {
+          const top = topRow[c] || '';
+          const sub = subRow[c] || '';
+          headerItems.push({ index: c, top, sub });
+        }
+
+        const valueItems = headerItems.filter(item => item.top && item.sub && item.top !== item.sub);
+        const idItems = headerItems.filter(item => {
+          if (!item.top && !item.sub) return false;
+          return !item.sub || item.top === item.sub;
+        });
+
+        const topGroups = Array.from(new Set(valueItems.map(item => item.top)));
+        const subGroups = Array.from(new Set(valueItems.map(item => item.sub)));
+        const repeatedSubCount = subGroups.filter(sub => valueItems.filter(item => item.sub === sub).length >= 2).length;
+
+        // 典型结构：第1行是指标组（如“出勤人数 / 占比”），第2行是维度值（如年龄段）
+        // 转成长表：年份、年龄段、出勤人数、占比
+        if (topGroups.length >= 2 && subGroups.length >= 2 && repeatedSubCount >= 2) {
+          const idFields = makeUniqueColumnNames(idItems.map(item => item.top || item.sub));
+          const categoryField = inferMultiHeaderCategoryField(subGroups);
+          const metrics = topGroups;
+          const columns = makeUniqueColumnNames([...idFields, categoryField, ...metrics]);
+
+          const resultRows = [];
+          dataRows.forEach(row => {
+            subGroups.forEach(sub => {
+              const next = {};
+              idItems.forEach((item, idx) => {
+                next[idFields[idx]] = row[item.index] ?? '';
+              });
+              next[categoryField] = sub;
+
+              metrics.forEach(metric => {
+                const match = valueItems.find(item => item.top === metric && item.sub === sub);
+                if (match) next[metric] = row[match.index] ?? '';
+              });
+
+              const hasAnyMetricValue = metrics.some(metric => !isBlank(next[metric]));
+              if (hasAnyMetricValue) resultRows.push(next);
+            });
+          });
+
+          return {
+            data: resultRows,
+            columns,
+            parseInfo: {
+              enabled: true,
+              type: 'multi_header_to_long',
+              idFields,
+              categoryField,
+              metrics,
+              sourceFileName: fileName
+            }
+          };
+        }
+
+        // 次优结构：多级表头但不适合转长表，则拼接成单行字段名
+        const combinedColumns = makeUniqueColumnNames(headerItems.map(item => {
+          if (item.top && item.sub && item.top !== item.sub) return `${item.top}_${item.sub}`;
+          return item.top || item.sub;
+        }));
+
+        const data = dataRows.map(row => {
+          const obj = {};
+          combinedColumns.forEach((col, index) => {
+            obj[col] = row[index] ?? '';
+          });
+          return obj;
+        });
+
+        return {
+          data,
+          columns: combinedColumns,
+          parseInfo: {
+            enabled: true,
+            type: 'multi_header_flatten',
+            sourceFileName: fileName
+          }
+        };
+      };
+
+      const parseSheetToSmartDataset = (sheet, fileName = '') => {
+        const matrix = sheetToFilledMatrix(sheet);
+        if (!matrix || matrix.length === 0) return { data: [], columns: [], parseInfo: null };
+
+        const row0 = matrix[0] || [];
+        const row1 = matrix[1] || [];
+        const nonBlankRow0 = row0.filter(v => !isBlank(v)).length;
+        const nonBlankRow1 = row1.filter(v => !isBlank(v)).length;
+        const row0AdjacentRepeats = row0.some((value, index) => index > 0 && !isBlank(value) && value === row0[index - 1]);
+        const hasLikelySecondHeader = matrix.length >= 3 && nonBlankRow1 >= 2 && (row0AdjacentRepeats || nonBlankRow1 > nonBlankRow0 || (sheet['!merges'] || []).length > 0);
+
+        if (hasLikelySecondHeader) {
+          const parsed = parseTwoRowHeaderSheet(matrix, fileName);
+          if (parsed && parsed.data && parsed.data.length > 0 && parsed.columns.every(col => !/^__EMPTY/i.test(col))) {
+            return parsed;
+          }
+        }
+
+        // 标准单行表头
+        const columns = makeUniqueColumnNames(row0.map(getCellDisplayValue));
+        const dataRows = matrix.slice(1).filter(row => row.some(v => !isBlank(v)));
+        const data = dataRows.map(row => {
+          const obj = {};
+          columns.forEach((col, index) => {
+            obj[col] = row[index] ?? '';
+          });
+          return obj;
+        });
+
+        return { data, columns, parseInfo: null };
+      };
+
+
       const handleFileUpload = (e) => {
         if (!libsReady || !window.XLSX) return;
         setErrorMsg('');
@@ -892,16 +1087,23 @@
               const workbook = window.XLSX.read(data, { type: 'array', cellDates: true });
               const sheetName = workbook.SheetNames[0];
               const sheet = workbook.Sheets[sheetName];
-              const jsonData = window.XLSX.utils.sheet_to_json(sheet, { defval: '' });
+              const parsedDataset = parseSheetToSmartDataset(sheet, file.name);
+              const jsonData = parsedDataset.data;
+              const parsedColumns = parsedDataset.columns;
 
               if (jsonData && jsonData.length > 0) {
                  const baseFile = {
                    id: Math.random().toString(36).substr(2, 9),
                    name: file.name,
                    data: jsonData,
-                   columns: Object.keys(jsonData[0])
+                   columns: parsedColumns,
+                   parseInfo: parsedDataset.parseInfo || null
                  };
-                 processedFiles.push(enrichFileForAnalysis(baseFile, true));
+                 const enrichedFile = enrichFileForAnalysis(baseFile, true);
+                 processedFiles.push({
+                   ...enrichedFile,
+                   parseInfo: parsedDataset.parseInfo || enrichedFile.parseInfo || null
+                 });
               } else {
                  setErrorMsg(`文件 "${file.name}" 为空`);
               }
